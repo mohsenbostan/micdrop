@@ -103,6 +103,8 @@ public sealed class AudioEngine : IDisposable
     private Role _state = Role.Primary;
     private Role _cand = Role.Primary;
     private long _candSinceTicks;
+    private Role? _applied;   // last role we logged, to avoid log spam
+    private bool _lastOk;
 
     public event Action<double, double, bool, Role>? Levels; // primaryDb, secondaryDb, primaryStrong, active
     public event Action<Role>? Switched;
@@ -199,26 +201,38 @@ public sealed class AudioEngine : IDisposable
         catch { return null; }
     }
 
-    // Make the Windows default capture device match the desired role. Only calls
-    // into COM when it actually differs (or force), so we don't spam SetDefault.
+    // Watchdog: keep the Windows default on the device we want, but only TOUCH it
+    // when it has actually drifted. Re-setting the default forces every consuming
+    // app to re-open its capture stream (the ~1s audio drop), so we must NOT set it
+    // when it is already correct. When something (Wave Link, G HUB, the user) flips
+    // it, we correct it within one 200ms tick — otherwise we leave it completely
+    // alone, so a real switch costs exactly one stream re-init and nothing more.
     private void EnsureDefault(Role r, bool force)
     {
         string id = r == Role.Primary ? _primaryId : _secondaryId;
         string name = r == Role.Primary ? _primaryName : _secondaryName;
+
         if (!force && string.Equals(CurrentDefaultId(), id, StringComparison.OrdinalIgnoreCase))
-            return; // already correct
+        {
+            _applied = r; _lastOk = true;
+            return; // already correct — do not disturb the audio stream
+        }
 
         try
         {
             DefaultDevice.Set(id);
-            var now = CurrentDefaultId();
-            bool ok = string.Equals(now, id, StringComparison.OrdinalIgnoreCase);
-            Log.Write($"SET -> {r} '{name}'  result={(ok ? "OK" : "REVERTED")}  nowDefaultId={now}");
-            if (!ok) Error?.Invoke($"set {r} but Windows default did not change (something is overriding it)");
+            bool ok = string.Equals(CurrentDefaultId(), id, StringComparison.OrdinalIgnoreCase);
+            if (force || _applied != r || ok != _lastOk)
+            {
+                Log.Write($"SET -> {r} '{name}'  result={(ok ? "OK" : "REVERTED")}");
+                if (!ok) Error?.Invoke($"set {r} but Windows default did not stick (something is overriding it)");
+            }
+            _applied = r; _lastOk = ok;
         }
         catch (Exception ex)
         {
-            Log.Write($"SET -> {r} '{name}'  EXCEPTION {ex.GetType().Name} hr=0x{ex.HResult:X8} {ex.Message}");
+            if (_applied != r) Log.Write($"SET -> {r} '{name}'  EXCEPTION {ex.GetType().Name} hr=0x{ex.HResult:X8} {ex.Message}");
+            _applied = r;
             Error?.Invoke($"switch to {r} failed: {ex.Message}");
         }
     }
