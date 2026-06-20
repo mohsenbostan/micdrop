@@ -76,6 +76,16 @@ public sealed class MainForm : Form
         menu.Items.Add("Show", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; });
         menu.Items.Add("Exit", null, (_, _) => Application.Exit());
         _tray.ContextMenuStrip = menu;
+
+        // Resume monitoring automatically when both mics are remembered, so the
+        // app just works on launch/login without a manual click.
+        Shown += (_, _) =>
+        {
+            if (_engine == null &&
+                _cmbPrimary.SelectedItem is DevItem p && _cmbSecondary.SelectedItem is DevItem s &&
+                p.Id != s.Id)
+                Toggle();
+        };
     }
 
     private static NumericUpDown Num(int val) => new() { Minimum = -100, Maximum = 0, Value = val, Width = 80 };

@@ -34,17 +34,64 @@ public class Thresholds
 }
 
 // Meters one capture endpoint, exposing a smoothed RMS level in dBFS.
+//
+// Keeps the endpoint permanently "hot": holding an active capture stream stops
+// the device (especially a wireless headset mic) from powering its radio down,
+// so when it later becomes the default the consuming app gets audio immediately
+// instead of paying a multi-second cold-start. Wireless captures can drop
+// (RecordingStopped) on a radio glitch, so we auto-restart and keep it warm.
 internal sealed class MicMeter : IDisposable
 {
-    private readonly WasapiCapture _cap;
+    private readonly MMDevice _dev;
+    private readonly string _name;
+    private WasapiCapture _cap;
+    private volatile bool _disposed;
     private double _db = -100;
     public double Db => Volatile.Read(ref _db);
 
     public MicMeter(MMDevice dev)
     {
-        _cap = new WasapiCapture(dev) { ShareMode = AudioClientShareMode.Shared };
-        _cap.DataAvailable += OnData;
+        _dev = dev;
+        _name = SafeName(dev);
+        _cap = NewCapture();
         _cap.StartRecording();
+    }
+
+    private static string SafeName(MMDevice d) { try { return d.FriendlyName; } catch { return "?"; } }
+
+    private WasapiCapture NewCapture()
+    {
+        var cap = new WasapiCapture(_dev) { ShareMode = AudioClientShareMode.Shared };
+        cap.DataAvailable += OnData;
+        cap.RecordingStopped += OnStopped;
+        return cap;
+    }
+
+    private void OnStopped(object? s, StoppedEventArgs e)
+    {
+        if (_disposed) return;
+        Log.Write($"METER '{_name}' stopped ({e.Exception?.Message ?? "no error"}) — restarting");
+        // Restart on a background thread so we don't block the capture's callback.
+        Task.Run(async () =>
+        {
+            for (int attempt = 0; attempt < 100 && !_disposed; attempt++)
+            {
+                try
+                {
+                    await Task.Delay(300);
+                    if (_disposed) return;
+                    try { _cap.DataAvailable -= OnData; _cap.RecordingStopped -= OnStopped; _cap.Dispose(); } catch { }
+                    _cap = NewCapture();
+                    _cap.StartRecording();
+                    Log.Write($"METER '{_name}' restarted (attempt {attempt + 1})");
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write($"METER '{_name}' restart attempt {attempt + 1} failed: {ex.Message}");
+                }
+            }
+        });
     }
 
     private void OnData(object? s, WaveInEventArgs e)
@@ -80,8 +127,10 @@ internal sealed class MicMeter : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
+        try { _cap.DataAvailable -= OnData; _cap.RecordingStopped -= OnStopped; } catch { }
         try { _cap.StopRecording(); } catch { }
-        _cap.Dispose();
+        try { _cap.Dispose(); } catch { }
     }
 }
 
