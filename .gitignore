@@ -1,0 +1,13 @@
+# build output
+bin/
+obj/
+dist/
+
+# user/editor
+.vs/
+*.user
+*.suo
+.idea/
+
+# misc
+*.log

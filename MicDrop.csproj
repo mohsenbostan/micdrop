@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>MicDrop</RootNamespace>
+    <AssemblyName>MicDrop</AssemblyName>
+    <Version>1.0.0</Version>
+    <Company>mohsenbostan</Company>
+    <Product>MicDrop</Product>
+    <Description>Walk away, mic drop. Presence-aware microphone auto-switching for Windows.</Description>
+    <ApplicationIcon>assets\micdrop.ico</ApplicationIcon>
+    <!-- single-file self-contained publish -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- bundle the icon inside the binary so the form + tray can load it -->
+    <EmbeddedResource Include="assets\micdrop.ico">
+      <LogicalName>MicDrop.micdrop.ico</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+</Project>
