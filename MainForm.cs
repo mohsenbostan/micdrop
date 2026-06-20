@@ -145,7 +145,7 @@ public sealed class MainForm : Form
 
         try
         {
-            _engine = new AudioEngine(p.Device, s.Device, CurrentThresholds());
+            _engine = new AudioEngine(p.Id, p.Name, s.Id, s.Name, CurrentThresholds());
             _engine.Levels += OnLevels;
             _engine.Switched += OnSwitched;
             _engine.Error += OnError;

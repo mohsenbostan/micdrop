@@ -3,6 +3,27 @@ using NAudio.Wave;
 
 namespace MicDrop;
 
+// Tiny append-only logger -> %AppData%\MicDrop\log.txt
+internal static class Log
+{
+    private static readonly object _gate = new();
+    public static readonly string Path = System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MicDrop", "log.txt");
+
+    public static void Write(string msg)
+    {
+        try
+        {
+            lock (_gate)
+            {
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+                System.IO.File.AppendAllText(Path, $"{DateTime.Now:HH:mm:ss.fff}  {msg}{Environment.NewLine}");
+            }
+        }
+        catch { }
+    }
+}
+
 public enum Role { Primary, Secondary }
 
 public class Thresholds
@@ -66,10 +87,19 @@ internal sealed class MicMeter : IDisposable
 
 public sealed class AudioEngine : IDisposable
 {
-    private readonly MMDevice _primaryDev, _secondaryDev;
+    // Devices are referenced by ID + name; the actual COM objects are created on
+    // the engine's own STA thread (see Run) so every COM call lives in a single
+    // apartment. Creating COM on the UI thread and calling it from a threadpool
+    // (MTA) thread throws InvalidCastException — that was the switch bug.
+    private readonly string _primaryId, _secondaryId, _primaryName, _secondaryName;
     private readonly Thresholds _thr;
+
+    private Thread? _worker;
+    private volatile bool _running;
+    private MMDeviceEnumerator? _enum;
     private MicMeter? _pm, _sm;
-    private System.Threading.Timer? _timer;
+    private MMDevice? _pdev, _sdev;
+
     private Role _state = Role.Primary;
     private Role _cand = Role.Primary;
     private long _candSinceTicks;
@@ -78,49 +108,119 @@ public sealed class AudioEngine : IDisposable
     public event Action<Role>? Switched;
     public event Action<string>? Error;
 
-    public AudioEngine(MMDevice primary, MMDevice secondary, Thresholds thr)
+    public AudioEngine(string primaryId, string primaryName, string secondaryId, string secondaryName, Thresholds thr)
     {
-        _primaryDev = primary; _secondaryDev = secondary; _thr = thr;
+        _primaryId = primaryId; _primaryName = primaryName;
+        _secondaryId = secondaryId; _secondaryName = secondaryName;
+        _thr = thr;
     }
 
     public void Start()
     {
-        _pm = new MicMeter(_primaryDev);
-        _sm = new MicMeter(_secondaryDev);
-        Apply(_state);
-        _timer = new System.Threading.Timer(_ => Tick(), null, 200, 200);
+        _running = true;
+        _worker = new Thread(Run) { IsBackground = true, Name = "MicDrop-Engine" };
+        _worker.SetApartmentState(ApartmentState.STA); // COM home for the whole engine
+        _worker.Start();
+    }
+
+    private void Run()
+    {
+        try
+        {
+            _enum = new MMDeviceEnumerator();
+            _pdev = _enum.GetDevice(_primaryId);
+            _sdev = _enum.GetDevice(_secondaryId);
+            _pm = new MicMeter(_pdev);
+            _sm = new MicMeter(_sdev);
+            Log.Write($"START primary='{_primaryName}' secondary='{_secondaryName}' " +
+                      $"thr(strong>{_thr.PrimaryStrong} gate>{_thr.SecondaryGate} sustain={_thr.SustainMs})");
+            EnsureDefault(_state, force: true);
+
+            while (_running)
+            {
+                Tick();
+                Thread.Sleep(200);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"ENGINE FATAL {ex.GetType().Name}: {ex}");
+            try { Error?.Invoke("engine stopped: " + ex.Message); } catch { }
+        }
+        finally
+        {
+            try { _pm?.Dispose(); } catch { }
+            try { _sm?.Dispose(); } catch { }
+            try { _enum?.Dispose(); } catch { }
+        }
     }
 
     private void Tick()
     {
-        if (_pm == null || _sm == null) return;
-        double p = _pm.Db, s = _sm.Db;
-        bool primaryStrong = p > _thr.PrimaryStrong;
-
-        // Primary wins whenever it has a strong signal; otherwise fall back to
-        // secondary if it has signal; otherwise hold the current device.
-        Role want = _state;
-        if (primaryStrong) want = Role.Primary;
-        else if (s > _thr.SecondaryGate) want = Role.Secondary;
-
-        if (want != _state)
+        try
         {
-            if (_cand != want) { _cand = want; _candSinceTicks = Environment.TickCount64; }
-            else if (Environment.TickCount64 - _candSinceTicks >= _thr.SustainMs)
-            {
-                _state = want; Apply(_state); Switched?.Invoke(_state);
-            }
-        }
-        else { _cand = _state; }
+            if (_pm == null || _sm == null) return;
+            double p = _pm.Db, s = _sm.Db;
+            bool primaryStrong = p > _thr.PrimaryStrong;
 
-        Levels?.Invoke(p, s, primaryStrong, _state);
+            // Primary wins whenever it has a strong signal; otherwise fall back to
+            // secondary if it has signal; otherwise hold the current device.
+            Role want = _state;
+            if (primaryStrong) want = Role.Primary;
+            else if (s > _thr.SecondaryGate) want = Role.Secondary;
+
+            if (want != _state)
+            {
+                if (_cand != want) { _cand = want; _candSinceTicks = Environment.TickCount64; }
+                else if (Environment.TickCount64 - _candSinceTicks >= _thr.SustainMs)
+                {
+                    _state = want; Switched?.Invoke(_state);
+                }
+            }
+            else { _cand = _state; }
+
+            // Self-heal: every tick make sure Windows' default actually matches the
+            // device we want. If anything (Wave Link, G HUB, the user) flipped it,
+            // we re-assert it. This is what makes the switch "stick".
+            EnsureDefault(_state, force: false);
+
+            Levels?.Invoke(p, s, primaryStrong, _state);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"TICK EXCEPTION {ex.GetType().Name}: {ex.Message}");
+            try { Error?.Invoke("tick error: " + ex.Message); } catch { }
+        }
     }
 
-    private void Apply(Role r)
+    private string? CurrentDefaultId()
     {
-        var dev = r == Role.Primary ? _primaryDev : _secondaryDev;
-        try { DefaultDevice.Set(dev.ID); }
-        catch (Exception ex) { Error?.Invoke($"switch to {r} failed: {ex.Message}"); }
+        try { return _enum!.GetDefaultAudioEndpoint(DataFlow.Capture, NAudio.CoreAudioApi.Role.Console).ID; }
+        catch { return null; }
+    }
+
+    // Make the Windows default capture device match the desired role. Only calls
+    // into COM when it actually differs (or force), so we don't spam SetDefault.
+    private void EnsureDefault(Role r, bool force)
+    {
+        string id = r == Role.Primary ? _primaryId : _secondaryId;
+        string name = r == Role.Primary ? _primaryName : _secondaryName;
+        if (!force && string.Equals(CurrentDefaultId(), id, StringComparison.OrdinalIgnoreCase))
+            return; // already correct
+
+        try
+        {
+            DefaultDevice.Set(id);
+            var now = CurrentDefaultId();
+            bool ok = string.Equals(now, id, StringComparison.OrdinalIgnoreCase);
+            Log.Write($"SET -> {r} '{name}'  result={(ok ? "OK" : "REVERTED")}  nowDefaultId={now}");
+            if (!ok) Error?.Invoke($"set {r} but Windows default did not change (something is overriding it)");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"SET -> {r} '{name}'  EXCEPTION {ex.GetType().Name} hr=0x{ex.HResult:X8} {ex.Message}");
+            Error?.Invoke($"switch to {r} failed: {ex.Message}");
+        }
     }
 
     // Collect median dB of both meters over a window (for calibration).
@@ -146,7 +246,7 @@ public sealed class AudioEngine : IDisposable
 
     public void Dispose()
     {
-        _timer?.Dispose();
-        _pm?.Dispose(); _sm?.Dispose();
+        _running = false;
+        try { _worker?.Join(1000); } catch { }
     }
 }
