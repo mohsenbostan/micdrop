@@ -1,0 +1,19 @@
+name: commitlint
+
+# Validate that every commit in a PR follows Conventional Commits, so
+# release-please can version the project correctly.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  commitlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: wagoid/commitlint-github-action@v6

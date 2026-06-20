@@ -1,0 +1,44 @@
+name: release-please
+
+# Automated releases driven by Conventional Commits.
+# release-please opens/maintains a "release PR" that bumps the version and
+# updates CHANGELOG.md from the commit history. Merging that PR creates the
+# git tag + GitHub Release; this same run then builds the single-file exe and
+# attaches it to the release.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: windows-latest
+    steps:
+      - uses: googleapis/release-please-action@v4
+        id: release
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      # The following steps only run when a release was just created.
+      - uses: actions/checkout@v4
+        if: ${{ steps.release.outputs.release_created }}
+
+      - uses: actions/setup-dotnet@v4
+        if: ${{ steps.release.outputs.release_created }}
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish single-file exe
+        if: ${{ steps.release.outputs.release_created }}
+        run: dotnet publish -c Release
+
+      - name: Attach exe to release
+        if: ${{ steps.release.outputs.release_created }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload ${{ steps.release.outputs.tag_name }} bin/Release/net10.0-windows/win-x64/publish/MicDrop.exe --clobber

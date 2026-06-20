@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>MicDrop</RootNamespace>
     <AssemblyName>MicDrop</AssemblyName>
-    <Version>1.0.0</Version>
+    <Version>1.0.0</Version> <!-- x-release-please-version -->
     <Company>mohsenbostan</Company>
     <Product>MicDrop</Product>
     <Description>Walk away, mic drop. Presence-aware microphone auto-switching for Windows.</Description>

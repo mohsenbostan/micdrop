@@ -29,11 +29,6 @@ back, stand up, or turn to a whiteboard, and suddenly you're off-mic. MicDrop
 fixes that: it keeps you on the best-sounding source while you're in front of it,
 and seamlessly falls back to your headset the moment you drift.
 
-> Originally hacked together to switch between an **Elgato Wave:3** and a
-> **Logitech PRO X Wireless** headset. Reverse-engineering the headset's wireless
-> radio for proximity turned out to be a dead end — so MicDrop does something
-> simpler and far more robust: **it listens.**
-
 ## How it works
 
 Two independent loudness gates — no radios, no drivers, no cloud:
@@ -120,6 +115,16 @@ rerun, done.
 - [ ] Optional output-device switching too
 
 PRs welcome.
+
+## Contributing
+
+Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/)
+— a `commitlint` check enforces it, and releases are cut automatically by
+[release-please](https://github.com/googleapis/release-please): merging the
+generated release PR bumps the version, tags it, writes `CHANGELOG.md`, and
+publishes a GitHub Release with the built `MicDrop.exe` attached. So `feat:`
+lands a minor bump, `fix:` a patch, and `feat!:` / `BREAKING CHANGE:` a major.
+See [`.claude/CLAUDE.md`](.claude/CLAUDE.md) for the full rule.
 
 ## Credits
 
