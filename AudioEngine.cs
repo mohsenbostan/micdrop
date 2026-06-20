@@ -76,6 +76,7 @@ public sealed class AudioEngine : IDisposable
 
     public event Action<double, double, bool, Role>? Levels; // primaryDb, secondaryDb, primaryStrong, active
     public event Action<Role>? Switched;
+    public event Action<string>? Error;
 
     public AudioEngine(MMDevice primary, MMDevice secondary, Thresholds thr)
     {
@@ -118,7 +119,8 @@ public sealed class AudioEngine : IDisposable
     private void Apply(Role r)
     {
         var dev = r == Role.Primary ? _primaryDev : _secondaryDev;
-        try { DefaultDevice.Set(dev.ID); } catch { /* surfaced by lack of switch */ }
+        try { DefaultDevice.Set(dev.ID); }
+        catch (Exception ex) { Error?.Invoke($"switch to {r} failed: {ex.Message}"); }
     }
 
     // Collect median dB of both meters over a window (for calibration).

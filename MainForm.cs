@@ -148,6 +148,7 @@ public sealed class MainForm : Form
             _engine = new AudioEngine(p.Device, s.Device, CurrentThresholds());
             _engine.Levels += OnLevels;
             _engine.Switched += OnSwitched;
+            _engine.Error += OnError;
             _engine.Start();
         }
         catch (Exception ex) { MessageBox.Show("Start failed: " + ex.Message); _engine = null; return; }
@@ -180,6 +181,12 @@ public sealed class MainForm : Form
     {
         if (IsDisposed) return;
         BeginInvoke(() => _tray.Text = "MicDrop — " + (r == Role.Primary ? "primary" : "secondary"));
+    }
+
+    private void OnError(string msg)
+    {
+        if (IsDisposed) return;
+        BeginInvoke(() => _lblActive.Text = "⚠ " + msg);
     }
 
     private static int DbToPct(double db) => Math.Clamp((int)((db + 80) / 80 * 100), 0, 100);
